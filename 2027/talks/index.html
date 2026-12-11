@@ -2250,6 +2250,37 @@ if (ppExportBtn) ppExportBtn.addEventListener('click', function () {
   var payload = { app: 'sicb-personal-program', year: PP_YEAR, stars: Array.from(PP_STARS) };
   ppDownload('SICB-' + PP_MEETING + '-my-program.json', JSON.stringify(payload), 'application/json');
 });
+// The abstract ids in a CSV: the column headed abstract_id (or "abstract id", "abstract", "id"),
+// or the first column when no header names one. Quoted cells are read whole, and only whole numbers
+// are kept, so a header row or a stray note cannot become a star. Duplicates are dropped.
+function ppCsvIds(text) {
+  var rows = text.replace(/^\ufeff/, '').split(/\r?\n/).map(function (line) {
+    var cells = [], cur = '', quoted = false;
+    for (var i = 0; i < line.length; i++) {
+      var c = line[i];
+      if (quoted) {
+        if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+        else if (c === '"') quoted = false;
+        else cur += c;
+      } else if (c === '"') quoted = true;
+      else if (c === ',' || c === ';' || c === '\t') { cells.push(cur); cur = ''; }
+      else cur += c;
+    }
+    cells.push(cur);
+    return cells.map(function (x) { return x.trim(); });
+  }).filter(function (r) { return r.join('') !== ''; });
+  if (!rows.length) return [];
+  var names = ['abstract_id', 'abstract id', 'abstract', 'abstract number', 'id'];
+  var head = rows[0].map(function (x) { return x.toLowerCase(); });
+  var col = -1;
+  names.some(function (n) { col = head.indexOf(n); return col !== -1; });
+  var seen = {}, out = [];
+  rows.slice(col === -1 ? 0 : 1).forEach(function (r) {
+    var v = (r[col === -1 ? 0 : col] || '').replace(/^#/, '');
+    if (/^\d+$/.test(v) && !seen[v]) { seen[v] = 1; out.push(v); }
+  });
+  return out;
+}
 var ppImportBtn = document.querySelector('.ppimport');
 var ppFile = document.querySelector('.ppfile');
 if (ppImportBtn && ppFile) {
@@ -2261,8 +2292,22 @@ if (ppImportBtn && ppFile) {
     reader.onload = function () {
       var data;
       try { data = JSON.parse(reader.result); } catch (err) { data = null; }
+      // Not an exported program: read it as a CSV of abstract ids, such as a chatbot writes from the
+      // program download (per the PO, 2026-12-11). Ids the program does not hold are skipped.
+      var skipped = 0;
+      if (!data) {
+        var ids = ppCsvIds(String(reader.result || ''));
+        var known = Object.keys(PP_ABSTRACTS).length;
+        var good = ids.filter(function (k) { return !known || PP_ABSTRACTS[k]; });
+        skipped = ids.length - good.length;
+        data = { year: PP_YEAR, stars: good };
+      }
       var list = data && data.stars;
-      if (!list || !list.length) { alert('That file holds no saved program.'); ppFile.value = ''; return; }
+      if (!list || !list.length) {
+        alert(skipped ? 'None of the ' + skipped + ' abstract numbers in that file is in the SICB ' +
+          PP_MEETING + ' program.' : 'That file holds no saved program.');
+        ppFile.value = ''; return;
+      }
       if (String(data.year) !== String(PP_YEAR) &&
           !window.confirm('That file is for SICB ' + data.year + ', but this page is SICB ' +
             PP_MEETING + '. Import it anyway?')) { ppFile.value = ''; return; }
@@ -2271,7 +2316,9 @@ if (ppImportBtn && ppFile) {
       ppSave(); ppPaint(); ppCount();
       if (document.body.classList.contains('pp-personal')) ppRenderItinerary();
       alert('Added ' + added + ' item' + (added === 1 ? '' : 's') + ' to your program' +
-        (before ? ' (' + (list.length - added) + ' were already in it)' : '') + '.');
+        (before ? ' (' + (list.length - added) + ' were already in it)' : '') + '.' +
+        (skipped ? ' ' + skipped + ' number' + (skipped === 1 ? ' was' : 's were') +
+          ' not in the program and ' + (skipped === 1 ? 'was' : 'were') + ' skipped.' : ''));
       ppFile.value = '';
     };
     reader.readAsText(file);
