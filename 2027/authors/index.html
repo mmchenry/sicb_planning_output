@@ -432,6 +432,7 @@ var PP_PAST = false;
 // --- Personal program ------------------------------------------------------
 var PP_YEAR = '2027';
 var PP_MEETING = '2027';
+var PP_ZONE = {"id": "America/New_York", "std": "-0500", "dst": "-0400", "names": ["EST", "EDT"]};          // the meeting's time zone, or null (see MEETING_ZONES)
 var PP_STARKEY = 'sicb-stars-' + PP_YEAR;
 // Where a starred item sits, remembered beside the stars themselves.
 //
@@ -612,6 +613,32 @@ function ppSessions() {
 // is used and the page's record only fills in the text. Anything the page can place is written back,
 // so a talk starred on the grid is placed on the poster page ever after, and a poster starred on the
 // poster page is placed on the grid.
+// Where the whole program says a starred key is, over whatever this page's own lists say. The member
+// site's abstract island carries every presentation's day, times and room and every session's lineup
+// (schedule_build.with_placement, per the PO, 2026-12-24). Without it an imported poster opened on the
+// grid, which lists no posters, had never been placed on that device and read "Not yet scheduled".
+function ppFromIsland(key, mine) {
+  var m = PP_ABSTRACTS[key], p = m && m.p;
+  if (!p) return mine;
+  var o = Object.assign({ t: '', who: '', aff: '', label: '', div: '', order: 0 }, mine || {}, {
+    iso: p.iso, day: p.day, start: p.s || '', end: p.e || '', room: p.r || '', kind: p.k || ''
+  });
+  if (key.indexOf('S:') === 0) {
+    o.id = key.slice(2);
+    o.t = o.t || m.t || '';
+    o.items = (p.n || []).map(function (ab, i) {
+      var a = PP_ABSTRACTS[ab] || {}, q = a.p || {};
+      return { ab: ab, t: q.t || a.t || '', who: q.w || '', aff: q.f || '', start: q.s || '', end: q.e || '',
+        order: i + 1 };
+    });
+    o.count = o.items.length || o.count || 0;
+  } else {
+    o.ab = key;
+    o.t = o.t || p.t || m.t || '';
+    o.who = p.w || o.who; o.aff = p.f || o.aff;
+  }
+  return o;
+}
 function ppResolve() {
   var page = {};
   ppPlacements().forEach(function (e) { if (!page[e.ab]) page[e.ab] = e; });
@@ -624,7 +651,7 @@ function ppResolve() {
   var store = ppPlaceLoad(), changed = false;
   var out = {};
   PP_STARS.forEach(function (key) {
-    var mine = page[key], kept = store[key];
+    var mine = ppFromIsland(key, page[key]), kept = store[key];
     // A session's list of presentations survives a page that cannot see inside it: the poster page has
     // no talks, so a talk session starred on the grid keeps the lineup the grid recorded.
     if (mine && key.indexOf('S:') === 0 && !(mine.items && mine.items.length) &&
@@ -703,6 +730,12 @@ function ppProgramItems() {
   var byKey = {};
   items.forEach(function (e) { if (!byKey[e.key] || (byKey[e.key].from && !e.from)) byKey[e.key] = e; });
   items = items.filter(function (e) { return byKey[e.key] === e; });
+  // A poster's board number closes its title, here so that the itinerary and every export carry it (per
+  // the PO, 2026-12-24).
+  items.forEach(function (e) {
+    var m = e.ab && PP_ABSTRACTS[e.ab], b = m && m.p && m.p.b;
+    if (b) e.t += ' (' + ppEsc(b) + ')';
+  });
   items.sort(function (a, b) {
     var ai = a.iso || '9999-99-99', bi = b.iso || '9999-99-99';
     if (ai !== bi) return ai < bi ? -1 : 1;
@@ -751,16 +784,22 @@ function ppPaint(root) {
 
 // --- What has already happened -----------------------------------------------
 // On the member site (PP_PAST, per the PO, 2026-10-07) anything whose `data-until` has gone is greyed:
-// a block on the grid, a session card, a talk in a pane, a row of the itinerary. The time is floating,
-// "2027-01-04T09:30", and is read on the reader's own clock, which at the meeting is the meeting's,
-// the same convention the calendar export keeps. Checked again every minute.
+// a block on the grid, a session card, a talk in a pane, a row of the itinerary. The time,
+// "2027-01-04T09:30", is the meeting's, so it is read in the meeting's zone whatever the reader's own
+// clock is set to (per the PO, 2026-12-24). Checked again every minute.
 function ppUntilAttr(iso, end) {
   return (iso && end) ? ' data-until="' + ppEsc(iso + 'T' + end) + '"' : '';
 }
 function ppSpanEnd(span) { return (String(span || '').split('\u2013')[1] || '').trim(); }
 function ppUntil(s) {
   var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{1,2}):(\d{2})/.exec(String(s || ''));
-  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() : NaN;
+  if (!m) return NaN;
+  // The standard offset alone, since the meeting is in the first week of January. A year with no zone
+  // falls back on the reader's clock.
+  var z = PP_ZONE && /^([+-])(\d{2})(\d{2})$/.exec(PP_ZONE.std);
+  if (!z) return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime();
+  var off = (z[1] === '-' ? -1 : 1) * (+z[2] * 60 + +z[3]);
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) - off * 60000;
 }
 function ppPastTick(root) {
   if (!PP_PAST) return;
@@ -915,18 +954,21 @@ function ppAuthorLine(e) {
   return authors;
 }
 
-// The talks in a program that run at the same time as another of its talks (per the PO, 2026-10-07),
-// keyed by entry. A talk with no end of its own is taken as the moment it starts. Posters are left out:
-// a poster is up for its whole session and can be read either side of a talk.
+// The entries in a program that run at the same time as another of them (per the PO, 2026-10-07 for
+// talks, and 2026-12-24 for meetings, workshops, plenaries and socials against talks and each other),
+// keyed by entry. One with no end of its own is taken as the moment it starts. Posters are left out: a
+// poster is up for its whole session and can be read either side of a talk. So is anything open for
+// hours that nobody attends start to finish: registration, the exhibits, coffee, and support rooms.
+var PP_OPEN_KINDS = /poster|support|admin|coffee|exhibit/i;
 function ppMinutes(t) { var p = String(t || '').split(':'); return (+p[0]) * 60 + (+p[1] || 0); }
 function ppClashes(items) {
-  var talks = items.filter(function (e) {
-    return e.type === 'talk' && e.iso && e.start && !/poster/i.test(String(e.kind || ''));
+  var timed = items.filter(function (e) {
+    return e.iso && e.start && !PP_OPEN_KINDS.test(String(e.kind || ''));
   });
   var out = {};
-  talks.forEach(function (a, i) {
+  timed.forEach(function (a, i) {
     var a0 = ppMinutes(a.start), a1 = a.end ? ppMinutes(a.end) : a0;
-    talks.slice(i + 1).forEach(function (b) {
+    timed.slice(i + 1).forEach(function (b) {
       if (a.iso !== b.iso) return;
       var b0 = ppMinutes(b.start), b1 = b.end ? ppMinutes(b.end) : b0;
       var overlap = (a0 < b1 && b0 < a1) || a0 === b0;
@@ -1135,13 +1177,12 @@ function ppDownload(name, text, type) {
   // that is still reading the blob long after the click returns.
   setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
 }
-// The calendar file. Deliberately plain: one VEVENT per starred item, no timezone component and no
-// alarms.
+// The calendar file. Deliberately plain: one VEVENT per starred item and no alarms.
 //
-// **Times are floating**, written with no Z and no TZID, which means "this local time wherever the
-// phone is". That is what a delegate wants — a talk at 8:00 is at 8:00 when they are standing in the
-// building — and it avoids publishing a timezone the data does not actually carry, since the venue
-// moves every year.
+// **Times carry the meeting's own time zone** (per the PO, 2026-12-24), from MEETING_ZONES, with the
+// VTIMEZONE that RFC 5545 requires beside a TZID. They used to be floating ("this local time wherever the
+// phone is"), and a calendar such as Google's reads a floating time in the zone of whoever imports it, so
+// a 9:00 talk imported in California stood at noon in Pittsburgh. A year with no zone stays floating.
 //
 // METHOD:PUBLISH is what tells a mail or calendar client this is a calendar to import rather than an
 // invitation to reply to, and it is what a phone wants before it offers to add the events.
@@ -1153,25 +1194,33 @@ function ppCalendar() {
   var lines = ['BEGIN:VCALENDAR', 'VERSION:2.0',
     'PRODID:-//SICB//Personal Program ' + PP_MEETING + '//EN', 'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH'];
+  var tz = '';
+  if (PP_ZONE) {
+    tz = ';TZID=' + PP_ZONE.id;
+    lines.push('BEGIN:VTIMEZONE', 'TZID:' + PP_ZONE.id,
+      'BEGIN:STANDARD', 'DTSTART:20071104T020000', 'RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU',
+      'TZOFFSETFROM:' + PP_ZONE.dst, 'TZOFFSETTO:' + PP_ZONE.std, 'TZNAME:' + PP_ZONE.names[0], 'END:STANDARD',
+      'BEGIN:DAYLIGHT', 'DTSTART:20070311T020000', 'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU',
+      'TZOFFSETFROM:' + PP_ZONE.std, 'TZOFFSETTO:' + PP_ZONE.dst, 'TZNAME:' + PP_ZONE.names[1], 'END:DAYLIGHT',
+      'END:VTIMEZONE');
+  }
   var stamp = ppStamp(), n = 0;
+  // Seconds since the start of 2026, which stays well inside the 32-bit integer SEQUENCE is read as.
+  var sequence = Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 1000);
   ppProgramItems().forEach(function (e) {
     if (!e.iso) return;              // an event needs at least a date
     var d = e.iso.replace(/-/g, '');
     lines.push('BEGIN:VEVENT');
-    // The UID carries the moment of export, so every download is a fresh set of events.
-    //
-    // A stable UID is the tidier thing and it is what an updating feed wants, but this is a file a
-    // reader downloads again after starring more talks, and a client that has seen a UID before will
-    // quietly update the event it already has — including one the reader deleted, which it may drop
-    // on the floor instead. That failure is invisible: the import reports success and nothing appears.
-    // A duplicate, by contrast, is visible and can be deleted.
-    lines.push('UID:sicb-' + PP_MEETING + '-' + e.key.replace(/[^A-Za-z0-9]/g, '') +
-      '-' + stamp + '@sicb.org');
+    // The UID is fixed per starred item, so importing a later download updates the event a calendar
+    // already holds rather than adding a second one (per the PO, 2026-12-24). It carried the moment of
+    // export before that. SEQUENCE has to rise between downloads, since a client may ignore a known
+    // UID whose SEQUENCE has not. The cost is that a client may skip an event the reader deleted.
+    lines.push('UID:sicb-' + PP_MEETING + '-' + e.key.replace(/[^A-Za-z0-9]/g, '') + '@sicb.org');
     lines.push('DTSTAMP:' + stamp);
-    lines.push('SEQUENCE:0');
+    lines.push('SEQUENCE:' + sequence);
     if (e.start) {
-      lines.push('DTSTART:' + d + 'T' + e.start.replace(':', '') + '00');
-      lines.push('DTEND:' + d + 'T' + (e.end || ppAddHour(e.start)).replace(':', '') + '00');
+      lines.push('DTSTART' + tz + ':' + d + 'T' + e.start.replace(':', '') + '00');
+      lines.push('DTEND' + tz + ':' + d + 'T' + (e.end || ppAddHour(e.start)).replace(':', '') + '00');
     } else {
       // A whole-day event's DTEND is the day after, exclusive, which is what makes it one day long
       // rather than zero and is why some clients drop an all-day event that has no end at all.
@@ -1212,7 +1261,8 @@ function ppCalendar() {
     : 'the meeting';
   ppSaid(n + (n === 1 ? ' event' : ' events') + ' written to a calendar file, saved with your ' +
     'downloads. Open it there and choose Add All; the events go into your default calendar, in ' +
-    month + '.');
+    month + '. If you added your program before, use the same calendar and most apps will update those ' +
+    'events. Anything you have since removed from My program has to be deleted there by hand.');
 }
 var ppIcsBtn = document.querySelector('.ppics');
 if (ppIcsBtn) ppIcsBtn.addEventListener('click', ppCalendar);
