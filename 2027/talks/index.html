@@ -854,7 +854,7 @@ function fill(panel, id, sim) {
   var noun = member ? (s.type === 'poster' ? 'poster' : 'talk') : 'presentation';
   var count = s.items.length + ' ' + noun + (s.items.length === 1 ? '' : 's');
   var meta = member
-    ? [s.when, s.where].filter(Boolean).map(esc).concat([count]).join(' · ')
+    ? [s.when, s.where, s.chairs].filter(Boolean).map(esc).concat([count]).join(' · ')
     : '<b>' + esc(s.label) + '</b> · ' + esc(s.division) + ' · ' + count +
       (s.outside.length ? ' · also from ' + esc(s.outside.join(', ')) : '');
   panel.innerHTML =
