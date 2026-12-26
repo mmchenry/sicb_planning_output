@@ -1140,14 +1140,18 @@ function ppFill(ab) {
   var d = PP_ABSTRACTS[ab];
   if (!d) return false;
   var html = '<button type="button" class="pppop-x" aria-label="Close">×</button>';
-  if (d.t) html += '<p class="ppat">' + ppEsc(d.t) + '</p>';
+  // The star leads the title, as it does in the panes (per the PO, 2026-12-25). Empty on the committee site.
+  var star = ppStarBtn(ab);
+  if (d.t || star) html += '<p class="ppat">' + star + (star ? ' ' : '') + ppEsc(d.t || '') + '</p>';
   if (d.k) html += '<p class="ppk"><b>Keywords:</b> ' + ppEsc(d.k) + '</p>';
   if (d.a) html += '<p class="ppa">' + ppEsc(d.a) + '</p>';
   ppPop.innerHTML = html;
+  ppPaint(ppPop);
   return true;
 }
 function ppPlace(el) {
   var r = el.getBoundingClientRect();
+  ppStay();
   ppPop.hidden = false;
   var pw = ppPop.offsetWidth, ph = ppPop.offsetHeight;
   var left = r.left;
@@ -1169,7 +1173,15 @@ function ppPlace(el) {
 function ppShow(el) {
   if (ppFill(el.dataset.ab)) ppPlace(el);
 }
-function ppHidePop() { ppPinned = null; ppPop.hidden = true; }
+function ppHidePop() { ppStay(); ppPinned = null; ppPop.hidden = true; }
+// The popover stands a few pixels off its title, and closing it the moment the pointer crossed that gap
+// put its star out of reach. So leaving a title closes it after a short wait, which reaching it cancels.
+var ppLeaving = null;
+function ppStay() { clearTimeout(ppLeaving); ppLeaving = null; }
+function ppLeave() {
+  if (ppLeaving || ppPop.hidden) return;
+  ppLeaving = setTimeout(function () { ppLeaving = null; if (!ppPinned) ppPop.hidden = true; }, 300);
+}
 
 // A click that opens a pane puts a title under a pointer that has not moved, and the browser reports
 // that as a hover; on a narrow window the pane is the whole screen, so the popover it opened covered
@@ -1188,8 +1200,8 @@ document.addEventListener('mouseover', function (e) {
   var el = e.target.closest ? e.target.closest('.ppabx[data-ab]') : null;
   if (el) { if (!ppPinned && !ppStill) ppShow(el); return; }
   if (ppPinned) return;
-  if (ppPop.contains(e.target)) return;
-  ppPop.hidden = true;
+  if (ppPop.contains(e.target)) { ppStay(); return; }
+  ppLeave();
 });
 // A click on a title pins the popover open (this is also the whole interaction on a touch device); the
 // X inside it, or a click anywhere else, closes it.
