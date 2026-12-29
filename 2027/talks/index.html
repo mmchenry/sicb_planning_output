@@ -1355,6 +1355,12 @@ function ppEsc(s) {
 }
 // Plain text of a title, tags stripped, for the calendar and the count-free places.
 function ppText(s) { return String(s == null ? '' : s).replace(/<[^>]*>/g, ''); }
+// The same for a file rather than the page: titles are stored escaped (`safe_title`), so an "&" reached the
+// calendar and the spreadsheets as "&amp;" (per the PO, 2026-12-28). Never put the result into the page.
+function ppPlain(s) {
+  return ppText(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&');
+}
 
 // A stored 24-hour "HH:MM" shown on a 12-hour clock with AM/PM, for a session or talk read away from
 // the grid. The stored value stays 24-hour for the calendar and for sorting; this is display only.
@@ -2057,13 +2063,13 @@ function ppCalendar() {
       lines.push('DTSTART;VALUE=DATE:' + d);
       lines.push('DTEND;VALUE=DATE:' + ppNextDay(d));
     }
-    lines.push('SUMMARY:' + ppIcsEsc(ppText(e.t)));
+    lines.push('SUMMARY:' + ppIcsEsc(ppPlain(e.t)));
     if (e.room) lines.push('LOCATION:' + ppIcsEsc(e.room));
     var desc = [];
     if (e.type === 'session' && e.count) desc.push(ppCountLabel(e));
     // A session stays one calendar event, with its presentations listed in the description.
     if (e.type === 'session') (e.items || []).forEach(function (p, i) {
-      desc.push((i + 1) + '. ' + ppText(p.t) + (p.who ? ' (' + p.who + ')' : ''));
+      desc.push((i + 1) + '. ' + ppPlain(p.t) + (p.who ? ' (' + p.who + ')' : ''));
     });
     if (e.who) desc.push([e.who, e.aff].filter(Boolean).join(' \u00b7 '));
     var authors = e.type === 'session' ? '' : ppAuthorLine(e);
@@ -2107,7 +2113,7 @@ var PP_EXPORT_HEAD = ['Day', 'Start', 'End', 'Room', 'Type', 'Title', 'Presenter
 function ppRowOf(e) {
   var m = e.ab ? (PP_ABSTRACTS[e.ab] || {}) : {};
   return [e.day || '', pp12(e.start), pp12(e.end), e.room || '',
-    e.type === 'session' ? 'Session' : (ppKindTag(e.kind) || 'Talk'), ppText(e.t),
+    e.type === 'session' ? 'Session' : (ppKindTag(e.kind) || 'Talk'), ppPlain(e.t),
     e.type === 'session' ? (e.count ? ppCountLabel(e) : '') : (e.who || ''),
     e.type === 'session' ? '' : (e.aff || ''),
     e.type === 'session' ? '' : ppAuthorLine(e),
